@@ -28,7 +28,7 @@ local REFERENCE_DPI = 300
 local REFERENCE_WIDTH = 1264
 local SAVED = "kcui_themes"
 local CUSTOM = "kcui_theme_custom"
-local MAX_SAVED = 3
+local MAX_SAVED = 30
 local COLUMNS = 2
 local THEMES_TAB = 1
 local FONT_TAB = 2
@@ -45,27 +45,33 @@ local LABEL_X = 99
 local SUFFIX_GAP = 10
 local LAYOUT_COLUMNS = { 80, 544 }
 local OPTION_GAP = 29
-local SIZES = { 31, 33, 35, 39, 44, 49, 55, 62, 69, 78, 87, 98, 110, 123 }
+local SIZES = { 29, 31, 33, 35, 39, 44, 48, 52, 58, 64, 71, 80, 92, 105, 122 }
 local BOLD = { 0, 0.5, 1, 1.5, 2, 3 }
 local TIGHT, NORMAL, WIDE = 1, 2, 3
-local NORMAL_SPACING = { [5] = 123, [7] = 117 }
+local NORMAL_SPACING = { [6] = 123, [8] = 117 }
 local LEFT_ALIGN = "text_align_most_left"
+local PUBLISHER_TWEAKS = {
+    "font_family_all_inherit",
+    "lineheight_all_inherit",
+    "font_size_most_reset",
+}
 local SMALL_SCREEN_INCHES = 6.5
 local LARGE_PAGE = { margins = { 83, 140, 200 }, top = 66 }
 local SMALL_PAGE = { margins = { 45, 102, 162 }, top = 45 }
 local BOTTOM_MARGIN = 14
 local PREVIOUS_BOTTOMS = { 16, 45 }
 local WORD_SPACING = { 100, 75 }
-local DEFAULT_THEME = { name = _("Small"), size = 2, spacing = NORMAL, lines = { count = 4, first = 20, pitch = 12.67, weight = 2, inset = 16 } }
+local DEFAULT_THEME = { name = _("Small"), size = 3, spacing = NORMAL, lines = { count = 4, first = 20, pitch = 12.67, weight = 2, inset = 16 } }
 local BUILT_IN = {
-    { name = _("Tiny"), size = 1, bold = 2, spacing = NORMAL, lines = { count = 6, first = 16, pitch = 9.2, weight = 2, inset = 16 } },
+    { name = _("Tiny"), size = 2, bold = 2, margin = 2, spacing = NORMAL, lines = { count = 6, first = 16, pitch = 9.2, weight = 2, inset = 20 } },
     DEFAULT_THEME,
-    { name = _("Compact"), size = 3, spacing = TIGHT, lines = { count = 5, first = 18, pitch = 10.75, weight = 2, inset = 16 } },
-    { name = _("Standard"), size = 5, spacing = NORMAL, lines = { count = 3, first = 20, pitch = 18, weight = 5, inset = 14 } },
+    { name = _("Compact"), size = 4, spacing = TIGHT, lines = { count = 5, first = 16.25, pitch = 10.75, weight = 3.5, inset = 16 } },
+    { name = _("Standard"), size = 4, spacing = NORMAL, lines = { count = 4, first = 17.25, pitch = 14, weight = 3.5, inset = 15 } },
+    { name = _("Large"), size = 6, spacing = NORMAL, lines = { count = 3, first = 19.25, pitch = 18, weight = 5, inset = 14 } },
 }
 local TABS = { _("Themes"), _("Font"), _("Layout"), _("Reset") }
 
-local Themes = {}
+local Themes = { PUBLISHER_TWEAKS = PUBLISHER_TWEAKS, LEFT_ALIGN = LEFT_ALIGN }
 
 local function R(px)
     return U(px * 600 / REFERENCE_WIDTH)
@@ -104,12 +110,13 @@ end
 
 local function builtInValues(theme)
     local page = pageLayout()
+    local margin = option(page.margins[theme.margin or 1])
     return {
         font_face = KindleFonts.found.book and KindleFonts.BOOK_FAMILY or nil,
         font_size = option(SIZES[theme.size]),
         font_base_weight = BOLD[theme.bold or 1],
         line_spacing = spacings(theme.size)[theme.spacing],
-        h_page_margins = { option(page.margins[1]), option(page.margins[1]) },
+        h_page_margins = { margin, margin },
         t_page_margin = option(page.top),
         b_page_margin = BOTTOM_MARGIN,
         word_spacing = { WORD_SPACING[1], WORD_SPACING[2] },
@@ -306,13 +313,16 @@ function Sheet:themeEntries()
     for i = 2, #entries do
         selected = selected or same(entries[i].values, current) and entries[i]
         default = default or same(entries[i].values, defaults) and entries[i]
+        if entries[1].values and same(entries[i].values, entries[1].values) then
+            G_reader_settings:delSetting(CUSTOM)
+            entries[1].values = nil
+        end
     end
     selected = selected or entries[1]
     if default then
         default.is_default = true
     end
     if selected == entries[1] then
-        G_reader_settings:saveSetting(CUSTOM, current)
         entries[1].values = current
     end
     return entries, selected
@@ -322,22 +332,36 @@ function Sheet:buildThemes()
     local sw = self.dimen.w
     local column_w = math.min(R(566), math.floor((sw - R(82) - R(50)) / COLUMNS))
     self.entries, self.selected = self:themeEntries()
-    for i, entry in ipairs(self.entries) do
-        local column, row = (i - 1) % COLUMNS, math.floor((i - 1) / COLUMNS)
-        local current = entry == self.selected
-        entry.disabled = entry.kind == "custom" and not current
-        entry.x = R(82) + column * column_w
-        entry.y = self.top + R(181) + row * R(149)
-        entry.rect = Geom:new{ x = entry.x - R(20), y = entry.y - R(20), w = column_w, h = R(118) }
-        local label_w = column_w - R(125)
-        entry.label = self:text(entry.name, current, nil, entry.disabled and Gray.inactive or nil)
-        if entry.is_default then
-            entry.suffix = self:text(_("- default"), false, self.italic)
-            label_w = label_w - entry.suffix:getSize().w - R(SUFFIX_GAP)
+    local first_y = self.top + R(181)
+    self.theme_rows = math.ceil(#self.entries / COLUMNS)
+    self.theme_visible = math.max(1, math.floor((self.dimen.h - R(243) - first_y - R(118)) / R(149)) + 1)
+    if not self.theme_offset then
+        local index = 0
+        for i, entry in ipairs(self.entries) do
+            if entry == self.selected then index = i - 1 end
         end
-        entry.label:setMaxWidth(label_w)
-        if current then
-            entry.note = self:text(_("Current Theme"), false, self.italic)
+        self.theme_offset = math.max(0, math.floor(index / COLUMNS) - self.theme_visible + 1)
+    end
+    self.theme_offset = math.max(0, math.min(self.theme_offset, self.theme_rows - self.theme_visible))
+    for i, entry in ipairs(self.entries) do
+        local column, row = (i - 1) % COLUMNS, math.floor((i - 1) / COLUMNS) - self.theme_offset
+        local current = entry == self.selected
+        entry.disabled = entry.kind == "custom" and entry.values == nil
+        entry.shown = row >= 0 and row < self.theme_visible
+        if entry.shown then
+            entry.x = R(82) + column * column_w
+            entry.y = first_y + row * R(149)
+            entry.rect = Geom:new{ x = entry.x - R(20), y = entry.y - R(20), w = column_w, h = R(118) }
+            local label_w = column_w - R(125)
+            entry.label = self:text(entry.name, current, nil, entry.disabled and Gray.inactive or nil)
+            if entry.is_default then
+                entry.suffix = self:text(_("- default"), false, self.italic)
+                label_w = label_w - entry.suffix:getSize().w - R(SUFFIX_GAP)
+            end
+            entry.label:setMaxWidth(label_w)
+            if current then
+                entry.note = self:text(_("Current Theme"), false, self.italic)
+            end
         end
     end
     self.save_rect = Geom:new{ x = R(63), y = self.dimen.h - R(243), w = sw - 2 * R(63), h = R(95) }
@@ -373,7 +397,7 @@ function Sheet:buildFont()
     self.family_name = self:text(face, false, U.face(file or "cfont", NAME_FONT))
     self.family_name:setMaxWidth(self.dimen.w - R(319) - self.family_label:getSize().w - self.family_sample:getSize().w)
     self.family_rect = Geom:new{ x = 0, y = self.top + R(111), w = self.dimen.w, h = R(165) }
-    local size = self:slider(_("Size"), self.top + R(527), self.top + R(528), #SIZES, nearest(SIZES, referencePixels(config.font_size)), 37, 46)
+    local size = self:slider(_("Size"), self.top + R(527), self.top + R(528), #SIZES, nearest(SIZES, referencePixels(config.font_size)), 34, 43)
     size.number = self:text(tostring(size.level), false, self.number_face)
     size.set = function(level)
         local values = currentValues(ui)
@@ -583,17 +607,27 @@ end
 function Sheet:paintThemes(bb)
     local sw, sh = self.dimen.w, self.dimen.h
     for _i, entry in ipairs(self.entries) do
-        self:paintIcon(bb, entry)
-        local label_x = entry.x + R(LABEL_X)
-        local center = entry.y + R(38)
-        local label_center = entry.note and center - R(21.5) or center
-        entry.label:paintTo(bb, label_x, capTop(entry.label, self.face, label_center))
-        if entry.suffix then
-            entry.suffix:paintTo(bb, label_x + entry.label:getSize().w + R(SUFFIX_GAP), capTop(entry.suffix, self.italic, label_center))
+        if entry.shown then
+            self:paintIcon(bb, entry)
+            local label_x = entry.x + R(LABEL_X)
+            local center = entry.y + R(38)
+            local label_center = entry.note and center - R(21.5) or center
+            entry.label:paintTo(bb, label_x, capTop(entry.label, self.face, label_center))
+            if entry.suffix then
+                entry.suffix:paintTo(bb, label_x + entry.label:getSize().w + R(SUFFIX_GAP), capTop(entry.suffix, self.italic, label_center))
+            end
+            if entry.note then
+                entry.note:paintTo(bb, label_x, capTop(entry.note, self.italic, center + R(21.5)))
+            end
         end
-        if entry.note then
-            entry.note:paintTo(bb, label_x, capTop(entry.note, self.italic, center + R(21.5)))
-        end
+    end
+    if self.theme_rows > self.theme_visible then
+        local track_y = self.top + R(181) - R(20)
+        local track_h = (self.theme_visible - 1) * R(149) + R(118)
+        local thumb_h = math.max(R(24), math.floor(track_h * self.theme_visible / self.theme_rows))
+        local thumb_y = track_y + math.floor((track_h - thumb_h) * self.theme_offset / (self.theme_rows - self.theme_visible))
+        bb:paintRect(sw - R(30), track_y, R(8), track_h, Gray.inactive)
+        bb:paintRect(sw - R(30), thumb_y, R(8), thumb_h, BLACK)
     end
     local button = self.save_rect
     bb:paintBorder(button.x, button.y, button.w, button.h, R(2), self.save_color)
@@ -789,6 +823,9 @@ end
 
 function Sheet:choose(entry)
     if entry == self.selected or entry.disabled or not entry.values then return end
+    if self.selected.kind == "custom" then
+        G_reader_settings:saveSetting(CUSTOM, currentValues(self.ui))
+    end
     apply(self.ui, entry.values)
     self:refresh()
 end
@@ -885,7 +922,7 @@ function Sheet:tapThemes(pos)
         self:manageThemes()
     else
         for _i, entry in ipairs(self.entries) do
-            if entry.rect:contains(pos) then
+            if entry.shown and entry.rect:contains(pos) then
                 self:choose(entry)
                 return
             end
@@ -955,14 +992,28 @@ function Sheet:onTapSheet(_ev, ges)
     return true
 end
 
+function Sheet:scrollThemes(step)
+    local last = self.theme_rows - self.theme_visible
+    local offset = math.max(0, math.min(last, self.theme_offset + step))
+    if last <= 0 or offset == self.theme_offset then return false end
+    self.theme_offset = offset
+    self:refresh()
+    return true
+end
+
 function Sheet:onSwipeSheet(_ev, ges)
     local list = self.list
-    if list and (ges.direction == "north" or ges.direction == "west") and self.page < list.pages then
+    local forward = ges.direction == "north" or ges.direction == "west"
+    local back = ges.direction == "south" or ges.direction == "east"
+    if list and forward and self.page < list.pages then
         self.page = self.page + 1
         self:refresh()
-    elseif list and (ges.direction == "south" or ges.direction == "east") and self.page > 1 then
+    elseif list and back and self.page > 1 then
         self.page = self.page - 1
         self:refresh()
+    elseif not list and self.tab == THEMES_TAB and (forward or back)
+            and self:scrollThemes(forward and self.theme_visible or -self.theme_visible) then
+        return true
     elseif ges.direction == "south" then
         UIManager:close(self)
     end
@@ -1143,6 +1194,27 @@ function Themes.marginChanges()
         })
     end
     return changes
+end
+
+function Themes.setPublisherStyles(ui, state)
+    local config = ui.document and ui.document.configurable
+    if not config then return end
+    config.embedded_css = state
+    config.embedded_fonts = state == 2 and 1 or 0
+    ui.document:setEmbeddedStyleSheet(state)
+    ui.document:setEmbeddedFonts(config.embedded_fonts)
+    if ui.styletweak then
+        local override = state ~= 1
+        for _i, id in ipairs(PUBLISHER_TWEAKS) do
+            if override then
+                ui.styletweak.doc_tweaks[id] = false
+            else
+                ui.styletweak.doc_tweaks[id] = nil
+            end
+        end
+        ui.styletweak:updateCssText(true)
+    end
+    ui:handleEvent(Event:new("UpdatePos"))
 end
 
 function Themes.forgetCustom()

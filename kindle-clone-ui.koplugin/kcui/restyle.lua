@@ -517,6 +517,36 @@ local END_OF_BOOK_DIALOG = "end_document"
 
 local end_of_book_status
 
+local function installPublisherStyles()
+    local CreDocument = require("document/credocument")
+    local setEmbeddedStyleSheet = CreDocument.setEmbeddedStyleSheet
+    CreDocument.setEmbeddedStyleSheet = function(document, toggle)
+        setEmbeddedStyleSheet(document, (tonumber(toggle) or 1) ~= 0 and 1 or 0)
+    end
+    local CreOptions = require("ui/data/creoptions")
+    for _i, group in ipairs(CreOptions) do
+        for _j, option in ipairs(group.options or {}) do
+            if option.name == "embedded_fonts" then
+                option.enabled_func = function(configurable, document)
+                    return configurable.embedded_css ~= 0 and next(document:getEmbeddedFontList()) ~= nil
+                end
+            end
+            if option.name == "embedded_css" then
+                option.toggle = { _("off"), _("partial"), _("on") }
+                option.values = { 0, 1, 2 }
+                option.args = { 0, 1, 2 }
+                option.default_value = 1
+                option.event = "KcuiPublisherStyles"
+                option.help_text = _([[Choose how much of the publisher's own styling a book is rendered with.
+
+Off: none of it.
+Partial: the publisher's font sizes and indentation are kept, while its fonts, line spacing and text alignment give way to your own settings.
+On: all of it.]])
+            end
+        end
+    end
+end
+
 local function installEndOfBook()
     if ReaderStatus._kcui_end_of_book then return end
     ReaderStatus._kcui_end_of_book = true
@@ -1496,6 +1526,7 @@ function Restyle.install()
     installPathChooser()
     installHistoryDelete()
     installEndOfBook()
+    installPublisherStyles()
 end
 
 return Restyle

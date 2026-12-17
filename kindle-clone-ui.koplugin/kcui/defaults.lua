@@ -1,5 +1,6 @@
 local Books = require("kcui/library").Books
 local ConfirmBox = require("ui/widget/confirmbox")
+local DataStorage = require("datastorage")
 local Device = require("device")
 local DocSettings = require("docsettings")
 local DocumentRegistry = require("document/documentregistry")
@@ -24,10 +25,18 @@ local LEGACY_APPLIED = "kcui_defaults_applied"
 local RESTYLED = "kcui_styles_version"
 local FONT_RESET_VERSION = 3
 local LAYOUT_VERSION = 4
-local EMBEDDED_STYLE_VERSION = 5
-local STYLES_VERSION = EMBEDDED_STYLE_VERSION
+local PUBLISHER_STYLE_VERSION = 6
+local STYLES_VERSION = PUBLISHER_STYLE_VERSION
+local STYLE_TWEAKS_VERSION = 3
 local QUICK_BUTTONS_VERSION = 5
+local BOOK_STYLES_VERSION = 1
 local PREVIOUS_BOTTOM = 32
+local STYLE_TWEAKS = { margin_body_0 = true }
+for _i, id in ipairs(Themes.PUBLISHER_TWEAKS) do
+    STYLE_TWEAKS[id] = true
+end
+local RETIRED_LEFT = "Left align body text.css"
+local RETIRED_TWEAKS = { "Full justification.css", "Justify body text.css", RETIRED_LEFT }
 local ROOT = debug.getinfo(1, "S").source:match("^@(.*)/kcui/defaults%.lua$")
 local WALLPAPERS = ROOT .. "/wallpapers"
 
@@ -85,7 +94,9 @@ local SETTINGS = {
     style_tweaks = function()
         local tweaks = G_reader_settings:readSetting("style_tweaks")
             or util.tableDeepCopy(require("ui/data/css_tweaks").DEFAULT_GLOBAL_STYLE_TWEAKS)
-        tweaks.margin_body_0 = true
+        for id, enabled in pairs(STYLE_TWEAKS) do
+            tweaks[id] = enabled
+        end
         return tweaks
     end,
     autowarmth_hide_nightmode_warning = true,
@@ -137,7 +148,7 @@ local BOOK_STYLES = {
     copt_block_rendering_mode = 3,
     copt_render_dpi = 96,
     copt_status_line = 1,
-    copt_embedded_css = 0,
+    copt_embedded_css = 1,
     copt_embedded_fonts = 0,
     copt_smooth_scaling = 1,
     copt_nightmode_images = 0,
@@ -199,7 +210,7 @@ local function styleChanges()
     for _i, change in ipairs(changes) do
         change.version = LAYOUT_VERSION
     end
-    table.insert(changes, { key = "copt_embedded_css", from = 1, to = 0, version = EMBEDDED_STYLE_VERSION })
+    table.insert(changes, { key = "copt_embedded_css", from = 0, to = 1, version = PUBLISHER_STYLE_VERSION })
     return changes
 end
 
@@ -211,6 +222,14 @@ local function replacePreviousStyles(settings, since)
             settings:saveSetting(change.key, type(change.to) == "table" and util.tableDeepCopy(change.to) or change.to)
             replaced[change.key] = true
         end
+    end
+end
+
+local function removeRetiredTweaks(tweaks)
+    local dir = DataStorage:getDataDir() .. "/styletweaks"
+    for _i, name in ipairs(RETIRED_TWEAKS) do
+        tweaks[name] = nil
+        os.remove(dir .. "/" .. name)
     end
 end
 
@@ -375,7 +394,7 @@ local function chooseHomeFolder(ui, on_done)
     local root = Device.home_dir and (ffiUtil.realpath(Device.home_dir) or Device.home_dir)
     local books = root and root .. "/Books"
     local other_buttons
-    if root and not hasBooksFolder(root) then
+    if root and not hasBooksFolder(root) and ffiUtil.basename(home):lower() ~= "books" then
         other_buttons = { {
             {
                 text = _("Create a new Home folder \"Books\""),
@@ -641,11 +660,27 @@ function Defaults.apply()
         require("kcui/rotation").setLocked(false)
         applied.rotation_unlocked = true
     end
+    if (tonumber(applied.book_styles_version) or 0) < BOOK_STYLES_VERSION then
+        applied.book_styles_asked = nil
+        applied.book_styles_version = BOOK_STYLES_VERSION
+    end
     if (tonumber(applied.quick_buttons_version) or 0) < QUICK_BUTTONS_VERSION then
         for _i, key in ipairs(require("kcui/panel").Quick.KEYS) do
             G_reader_settings:delSetting(key)
         end
         applied.quick_buttons_version = QUICK_BUTTONS_VERSION
+    end
+    if (tonumber(applied.style_tweaks_version) or 0) < STYLE_TWEAKS_VERSION then
+        local tweaks = G_reader_settings:readSetting("style_tweaks") or {}
+        for id, enabled in pairs(STYLE_TWEAKS) do
+            tweaks[id] = enabled
+        end
+        if tweaks[RETIRED_LEFT] then
+            tweaks[Themes.LEFT_ALIGN] = true
+        end
+        removeRetiredTweaks(tweaks)
+        G_reader_settings:saveSetting("style_tweaks", tweaks)
+        applied.style_tweaks_version = STYLE_TWEAKS_VERSION
     end
     local styles_version = tonumber(applied.styles_version) or 0
     if styles_version < STYLES_VERSION then

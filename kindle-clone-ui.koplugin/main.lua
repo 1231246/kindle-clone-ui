@@ -490,6 +490,11 @@ end
 
 KindleCloneUI.onSetNightMode = KindleCloneUI.onToggleNightMode
 
+function KindleCloneUI:onKcuiPublisherStyles(state)
+    require("kcui/themes").setPublisherStyles(self.ui, state)
+    return true
+end
+
 function KindleCloneUI:onCloseDocument()
     require("kcui/goto").dismissReturn()
     require("kcui/rotation").leaveBook()
