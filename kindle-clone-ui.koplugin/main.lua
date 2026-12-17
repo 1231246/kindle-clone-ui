@@ -456,14 +456,45 @@ function KindleCloneUI:init()
     end)
 end
 
+local function flashBlack()
+    Screen.bb:fill(Screen.night_mode and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK)
+    Screen:refreshFast(0, 0, Screen:getWidth(), Screen:getHeight())
+    Screen:refreshWaitForLast()
+end
+
+local orig_refresh = UIManager._refresh
+function UIManager:_refresh(mode, region, dither)
+    local reader = package.loaded["apps/reader/readerui"]
+    if mode ~= "partial" or region or not Screen.night_mode or not reader or not reader.instance
+        or self.refresh_counted or self.currently_scrolling or self.FULL_REFRESH_COUNT <= 0 then
+        return orig_refresh(self, mode, region, dither)
+    end
+    for _, pending in ipairs(self._refresh_stack) do
+        if pending.mode == "full" then
+            return orig_refresh(self, mode, region, dither)
+        end
+    end
+    orig_refresh(self, mode, region, dither)
+    local queued = self._refresh_stack[#self._refresh_stack]
+    if queued and queued.mode == "full" then
+        local page = Screen.bb:copy()
+        local ok, err = pcall(flashBlack)
+        Screen.bb:blitFullFrom(page)
+        page:free()
+        if ok then
+            queued.mode = "partial"
+        else
+            logger.warn("KindleCloneUI: black refresh failed", err)
+        end
+    end
+end
+
 local asleep = false
 
 local function flashBlackOnWake()
     if not asleep then return end
     asleep = false
-    Screen.bb:fill(Screen.night_mode and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK)
-    Screen:refreshFast(0, 0, Screen:getWidth(), Screen:getHeight())
-    Screen:refreshWaitForLast()
+    flashBlack()
     UIManager:setDirty("all", "full")
 end
 
